@@ -49,6 +49,7 @@ export function CryptoTool({ initialSubTab, onExportStateChange }: CryptoToolPro
   const [expectedChecksum, setExpectedChecksum] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isHashingFile, setIsHashingFile] = useState<boolean>(false);
+  const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // HMAC state
@@ -166,6 +167,7 @@ export function CryptoTool({ initialSubTab, onExportStateChange }: CryptoToolPro
 
   const processLocalFile = async (file: File) => {
     setIsHashingFile(true);
+    setFileError(null);
     try {
       const t0 = performance.now();
       const buffer = await file.arrayBuffer();
@@ -173,6 +175,11 @@ export function CryptoTool({ initialSubTab, onExportStateChange }: CryptoToolPro
       const elapsed = Math.max(1, Math.round(performance.now() - t0));
       setHashes(computed);
       setDroppedFile({ name: file.name, size: file.size, ms: elapsed });
+    } catch (err) {
+      setFileError(
+        `Could not hash "${file.name}" locally: ${err instanceof Error ? err.message : 'read failed'}. ` +
+          'Very large files may exceed browser memory limits.'
+      );
     } finally {
       setIsHashingFile(false);
     }
@@ -347,6 +354,11 @@ export function CryptoTool({ initialSubTab, onExportStateChange }: CryptoToolPro
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-[220px]">
                     Read via ArrayBuffer in memory. Zero bytes leave your device.
                   </p>
+                  {fileError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400 max-w-[260px]">
+                      {fileError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}

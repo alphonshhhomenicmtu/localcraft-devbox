@@ -2,55 +2,8 @@ import { Download, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CopyButton } from '../components/CopyButton';
 import { MarginPresetState } from '../types';
+import { MODEL_DEFAULTS, computeMarginMetrics, sanitizeMarginPreset } from '../utils/marginMath';
 import { downloadTextFile } from '../utils/presetUrl';
-
-const MODEL_DEFAULTS: Record<MarginPresetState['model'], MarginPresetState> = {
-  saas: {
-    model: 'saas',
-    currency: 'USD',
-    unitPrice: 49,
-    monthlyVolume: 180,
-    gatewayPercent: 2.9,
-    gatewayFixed: 0.3,
-    taxPercent: 10,
-    taxInclusive: false,
-    unitCogs: 3.5,
-    monthlyOverhead: 850,
-    adSpendPerUnit: 11,
-    refundRatePercent: 2.5,
-    monthlyGrowthPercent: 6,
-  },
-  ecommerce: {
-    model: 'ecommerce',
-    currency: 'USD',
-    unitPrice: 78,
-    monthlyVolume: 320,
-    gatewayPercent: 2.9,
-    gatewayFixed: 0.3,
-    taxPercent: 8.5,
-    taxInclusive: true,
-    unitCogs: 24,
-    monthlyOverhead: 1400,
-    adSpendPerUnit: 19,
-    refundRatePercent: 4.5,
-    monthlyGrowthPercent: 5,
-  },
-  freelance: {
-    model: 'freelance',
-    currency: 'USD',
-    unitPrice: 2400,
-    monthlyVolume: 4,
-    gatewayPercent: 2.9,
-    gatewayFixed: 0.3,
-    taxPercent: 25,
-    taxInclusive: false,
-    unitCogs: 120,
-    monthlyOverhead: 450,
-    adSpendPerUnit: 150,
-    refundRatePercent: 0,
-    monthlyGrowthPercent: 3,
-  },
-};
 
 const CURRENCY_META: Record<MarginPresetState['currency'], { symbol: string; locale: string; decimals: number }> = {
   USD: { symbol: '$', locale: 'en-US', decimals: 2 },
@@ -68,12 +21,9 @@ export function MarginCalculatorTool({
   initialPreset,
   onExportStateChange,
 }: MarginCalculatorToolProps) {
-  const [state, setState] = useState<MarginPresetState>(() => {
-    if (initialPreset && typeof initialPreset.unitPrice === 'number') {
-      return { ...MODEL_DEFAULTS.saas, ...(initialPreset as Partial<MarginPresetState>) };
-    }
-    return MODEL_DEFAULTS.saas;
-  });
+  const [state, setState] = useState<MarginPresetState>(() =>
+    initialPreset ? sanitizeMarginPreset(initialPreset) : MODEL_DEFAULTS.saas
+  );
 
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
   const [showMonthlyTable, setShowMonthlyTable] = useState<boolean>(false);
@@ -104,126 +54,19 @@ export function MarginCalculatorTool({
     }).format(val);
   };
 
-  // Core financial model calculations (month 1 baseline)
+  // Core financial model (month 1 baseline + 12-month projection) lives in utils/marginMath.ts
   const metrics = useMemo(() => {
-    const vol = Math.max(0, state.monthlyVolume);
-    const grossRevenue = state.unitPrice * vol;
-
-    const refunds = grossRevenue * (state.refundRatePercent / 100);
-    const revenueAfterRefunds = Math.max(0, grossRevenue - refunds);
-
-    // Tax / VAT computation
-    const taxAmount = state.taxInclusive
-      ? revenueAfterRefunds - revenueAfterRefunds / (1 + state.taxPercent / 100)
-      : revenueAfterRefunds * (state.taxPercent / 100);
-
-    // Payment gateway typically charges on gross collected charge (excluding refunded percentage on Stripe/most modern processors, fixed fee kept per order)
-    const gatewayFees =
-      grossRevenue * (state.gatewayPercent / 100) + state.gatewayFixed * vol;
-
-    const variableCogs = state.unitCogs * vol;
-    const adSpend = state.adSpendPerUnit * vol;
-    const overhead = state.monthlyOverhead;
-
-    // Net retained revenue before operating expenses
-    const realizedNetSales = state.taxInclusive
-      ? revenueAfterRefunds - taxAmount
-      : revenueAfterRefunds;
-
-    const totalCosts = refunds + (state.taxInclusive ? taxAmount : taxAmount) + gatewayFees + variableCogs + adSpend + overhead;
-    const netProfit = realizedNetSales - (state.taxInclusive ? 0 : taxAmount) - gatewayFees - variableCogs - adSpend - overhead;
-
-    const netMarginPct = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0;
-
-    // Unit contribution before ads & fixed overhead (used for Break-Even ROAS)
-    const unitTax = state.taxInclusive
-      ? (state.unitPrice * (1 - state.refundRatePercent / 100)) *
-        (1 - 1 / (1 + state.taxPercent / 100))
-      : state.unitPrice * (1 - state.refundRatePercent / 100) * (state.taxPercent / 100);
-    const unitRefund = state.unitPrice * (state.refundRatePercent / 100);
-    const unitGateway = state.unitPrice * (state.gatewayPercent / 100) + state.gatewayFixed;
-    const unitContributionBeforeAds =
-      state.unitPrice - unitRefund - unitTax - unitGateway - state.unitCogs;
-
-    const contributionMarginBeforeAds =
-      state.unitPrice > 0 ? unitContributionBeforeAds / state.unitPrice : 0;
-
-    const breakEvenRoas =
-      contributionMarginBeforeAds > 0 ? 1 / contributionMarginBeforeAds : Infinity;
-
-    const actualRoas = adSpend > 0 ? grossRevenue / adSpend : Infinity;
-
-    const unitContributionAfterAds = unitContributionBeforeAds - state.adSpendPerUnit;
-    const breakEvenUnits =
-      unitContributionAfterAds > 0 ? Math.ceil(overhead / unitContributionAfterAds) : Infinity;
-
-    const netPerTransaction = vol > 0 ? netProfit / vol : 0;
-
-    // 12-Month Growth Projection
-    const months = Array.from({ length: 12 }, (_, idx) => {
-      const m = idx + 1;
-      const growthFactor = Math.pow(1 + state.monthlyGrowthPercent / 100, idx);
-      const mVol = Math.round(vol * growthFactor);
-      const mGross = state.unitPrice * mVol;
-      const mRefunds = mGross * (state.refundRatePercent / 100);
-      const mAfterRefund = Math.max(0, mGross - mRefunds);
-      const mTax = state.taxInclusive
-        ? mAfterRefund - mAfterRefund / (1 + state.taxPercent / 100)
-        : mAfterRefund * (state.taxPercent / 100);
-      const mGateway = mGross * (state.gatewayPercent / 100) + state.gatewayFixed * mVol;
-      const mCogs = state.unitCogs * mVol;
-      const mAds = state.adSpendPerUnit * mVol;
-      const mProfit = mAfterRefund - mTax - mGateway - mCogs - mAds - overhead;
-      return {
-        month: m,
-        label: `M${m}`,
-        volume: mVol,
-        grossRevenue: mGross,
-        totalCosts: mGross - mProfit,
-        netProfit: mProfit,
-        marginPct: mGross > 0 ? (mProfit / mGross) * 100 : 0,
-      };
-    });
-
-    let cumulative = 0;
-    const monthsWithCum = months.map((row) => {
-      cumulative += row.netProfit;
-      return { ...row, cumulativeProfit: cumulative };
-    });
-
-    const annualGross = monthsWithCum.reduce((s, r) => s + r.grossRevenue, 0);
-    const annualProfit = monthsWithCum.reduce((s, r) => s + r.netProfit, 0);
-
+    const result = computeMarginMetrics(state);
     const breakdown = [
-      { label: 'Net Profit', amount: Math.max(0, netProfit), color: 'bg-emerald-600 dark:bg-emerald-500' },
-      { label: 'COGS / Hosting', amount: variableCogs, color: 'bg-blue-600 dark:bg-blue-500' },
-      { label: 'Ad Spend / CAC', amount: adSpend, color: 'bg-amber-500 dark:bg-amber-400' },
-      { label: 'Tax / VAT', amount: taxAmount, color: 'bg-zinc-500 dark:bg-zinc-400' },
-      { label: 'Gateway Fees', amount: gatewayFees, color: 'bg-sky-500 dark:bg-sky-400' },
-      { label: 'Fixed Overhead', amount: overhead, color: 'bg-zinc-700 dark:bg-zinc-600' },
-      { label: 'Refunds', amount: refunds, color: 'bg-red-500 dark:bg-red-400' },
+      { label: 'Net Profit', amount: Math.max(0, result.netProfit), color: 'bg-emerald-600 dark:bg-emerald-500' },
+      { label: 'COGS / Hosting', amount: result.variableCogs, color: 'bg-blue-600 dark:bg-blue-500' },
+      { label: 'Ad Spend / CAC', amount: result.adSpend, color: 'bg-amber-500 dark:bg-amber-400' },
+      { label: 'Tax / VAT', amount: result.taxAmount, color: 'bg-zinc-500 dark:bg-zinc-400' },
+      { label: 'Gateway Fees', amount: result.gatewayFees, color: 'bg-sky-500 dark:bg-sky-400' },
+      { label: 'Fixed Overhead', amount: result.overhead, color: 'bg-zinc-700 dark:bg-zinc-600' },
+      { label: 'Refunds', amount: result.refunds, color: 'bg-red-500 dark:bg-red-400' },
     ];
-
-    return {
-      grossRevenue,
-      refunds,
-      taxAmount,
-      gatewayFees,
-      variableCogs,
-      adSpend,
-      overhead,
-      totalCosts,
-      netProfit,
-      netMarginPct,
-      breakEvenRoas,
-      actualRoas,
-      breakEvenUnits,
-      netPerTransaction,
-      months: monthsWithCum,
-      annualGross,
-      annualProfit,
-      breakdown,
-    };
+    return { ...result, breakdown };
   }, [state]);
 
   const handleExportCsv = () => {
@@ -592,7 +435,13 @@ export function MarginCalculatorTool({
                   {[
                     { name: 'Gross Revenue', val: metrics.grossRevenue, sign: '', bold: true },
                     { name: 'Refunds & Chargebacks', val: -metrics.refunds, sign: '-' },
-                    { name: `Tax / VAT (${state.taxInclusive ? 'Incl.' : 'Excl.'})`, val: -metrics.taxAmount, sign: '-' },
+                    {
+                      name: state.taxInclusive
+                        ? 'Tax / VAT (Incl. in price)'
+                        : `Tax / VAT (Excl., ${fmtMoney(metrics.taxPassThrough)} collected & remitted)`,
+                      val: -metrics.taxAmount,
+                      sign: '-',
+                    },
                     { name: 'Payment Gateway Fees', val: -metrics.gatewayFees, sign: '-' },
                     { name: 'Variable COGS / Hosting', val: -metrics.variableCogs, sign: '-' },
                     { name: 'Ad Spend / CAC', val: -metrics.adSpend, sign: '-' },
@@ -863,7 +712,7 @@ function NumericField({
           step={step}
           onChange={(e) => {
             const parsed = parseFloat(e.target.value);
-            onChange(Number.isFinite(parsed) ? Math.max(min, parsed) : 0);
+            onChange(Number.isFinite(parsed) ? Math.min(max ?? Infinity, Math.max(min, parsed)) : min);
           }}
           className="w-full bg-transparent font-mono text-xs tabular-nums text-zinc-900 focus:outline-none dark:text-zinc-100"
         />

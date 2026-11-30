@@ -18,7 +18,9 @@ import {
   diffSchemas,
   formatPreviewValue,
   formatStructuredData,
+  escapeMdCell,
   inspectDataStats,
+  toDataFormat,
   parseStructuredData,
 } from '../utils/dataFormats';
 import { downloadTextFile, formatBytes } from '../utils/presetUrl';
@@ -83,12 +85,8 @@ export function DataFormatterTool({
   const [mode, setMode] = useState<'format' | 'diff'>(
     initialSubTab === 'diff' ? 'diff' : 'format'
   );
-  const [inputFormat, setInputFormat] = useState<DataFormat>(
-    (initialPreset?.inputFormat as DataFormat) || 'json'
-  );
-  const [outputFormat, setOutputFormat] = useState<DataFormat>(
-    (initialPreset?.outputFormat as DataFormat) || 'json'
-  );
+  const [inputFormat, setInputFormat] = useState<DataFormat>(toDataFormat(initialPreset?.inputFormat));
+  const [outputFormat, setOutputFormat] = useState<DataFormat>(toDataFormat(initialPreset?.outputFormat));
   const [rawInput, setRawInput] = useState<string>(
     typeof initialPreset?.rawInput === 'string' ? initialPreset.rawInput : SAMPLE_JSON
   );
@@ -97,9 +95,7 @@ export function DataFormatterTool({
   const [sortKeys, setSortKeys] = useState(false);
 
   // Diff state
-  const [diffFormat, setDiffFormat] = useState<DataFormat>(
-    (initialPreset?.diffFormat as DataFormat) || 'json'
-  );
+  const [diffFormat, setDiffFormat] = useState<DataFormat>(toDataFormat(initialPreset?.diffFormat));
   const [diffLeft, setDiffLeft] = useState<string>(
     typeof initialPreset?.diffLeft === 'string' ? initialPreset.diffLeft : SAMPLE_JSON
   );
@@ -192,7 +188,7 @@ export function DataFormatterTool({
       '| --- | --- | --- | --- |',
       ...changedRows.map(
         (r) =>
-          `| ${r.status.toUpperCase()} | \`${r.path}\` | \`${formatPreviewValue(r.oldValue)}\` | \`${formatPreviewValue(r.newValue)}\` |`
+          `| ${r.status.toUpperCase()} | \`${escapeMdCell(r.path)}\` | \`${escapeMdCell(formatPreviewValue(r.oldValue))}\` | \`${escapeMdCell(formatPreviewValue(r.newValue))}\` |`
       ),
     ];
     return lines.join('\n');

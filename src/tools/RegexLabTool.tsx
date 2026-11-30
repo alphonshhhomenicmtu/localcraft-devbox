@@ -1,72 +1,8 @@
 import { AlertCircle, BookOpen, CheckCircle2, Replace } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { CopyButton } from '../components/CopyButton';
-
-interface RegexPreset {
-  id: string;
-  label: string;
-  pattern: string;
-  flags: string;
-  sample: string;
-  replacement: string;
-}
-
-const REGEX_PRESETS: RegexPreset[] = [
-  {
-    id: 'email',
-    label: 'Email',
-    pattern: '(?<user>[a-zA-Z0-9._%+-]+)@(?<domain>[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})',
-    flags: 'g',
-    sample:
-      'Primary billing: invoices@localcraft.dev\nSupport alias: ops+alerts@eu.cloud-node.io\nInvalid test: not-an-email@localhost',
-    replacement: '$<user> [at] $<domain>',
-  },
-  {
-    id: 'iso-date',
-    label: 'ISO Date',
-    pattern: '(?<year>\\d{4})-(?<month>0[1-9]|1[0-2])-(?<day>0[1-9]|[12]\\d|3[01])(?:T(?<time>\\d{2}:\\d{2}:\\d{2})(?<tz>Z|[+-]\\d{2}:\\d{2})?)?',
-    flags: 'g',
-    sample:
-      'Deployed 2026-11-30T09:15:42Z from build #418\nNext audit scheduled for 2027-02-14\nRollback window closed at 2026-11-29T22:00:00-08:00',
-    replacement: '$<month>/$<day>/$<year>',
-  },
-  {
-    id: 'semver',
-    label: 'SemVer',
-    pattern: '\\bv?(?<major>0|[1-9]\\d*)\\.(?<minor>0|[1-9]\\d*)\\.(?<patch>0|[1-9]\\d*)(?:-(?<pre>[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?',
-    flags: 'g',
-    sample:
-      'Packages: react@19.0.1, vite@8.3.0-rc.2, engine v2.14.0-alpha.1, legacy 01.2.3',
-    replacement: 'v$<major>.$<minor>.$<patch>',
-  },
-  {
-    id: 'ipv4',
-    label: 'IPv4',
-    pattern: '\\b(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\b',
-    flags: 'g',
-    sample:
-      'Allowed ingress: 10.0.4.25, 192.168.1.104, 172.16.254.1\nRejected malformed: 999.12.0.1 and 256.1.1.1',
-    replacement: '[REDACTED_IP]',
-  },
-  {
-    id: 'evm',
-    label: 'EVM Address',
-    pattern: '\\b0x[a-fA-F0-9]{40}\\b',
-    flags: 'g',
-    sample:
-      'Treasury: 0x71C7656EC7ab88b098defB751B7401B5f6d8976F\nRouter:   0xdAC17F958D2ee523a2206206994597C13D831ec7\nShort:    0x1234567890abcdef',
-    replacement: 'evm:$&',
-  },
-  {
-    id: 'url',
-    label: 'URL',
-    pattern: '(?<proto>https?):\\/\\/(?<host>[\\w.-]+(?:\\.[a-zA-Z]{2,})+)(?<path>\\/[^\\s?#]*)?(?:\\?(?<query>[^\\s#]*))?',
-    flags: 'gi',
-    sample:
-      'Docs: https://docs.localcraft.dev/tools/regex?mode=live\nStatus: http://status.internal.io/v2/health\nPlain text without scheme: example.com/test',
-    replacement: '$<host>$<path>',
-  },
-];
+import { detectReDoSRisk, normalizeFlags, runRegex } from '../utils/regexEngine';
+import { REGEX_PRESETS, type RegexPreset } from '../utils/regexPresets';
 
 const FLAG_DEFS: Array<{ flag: string; name: string; desc: string }> = [
   { flag: 'g', name: 'Global', desc: 'Find all matches rather than stopping after the first' },
@@ -119,15 +55,6 @@ const CHEATSHEET_ITEMS: Array<{ group: string; entries: Array<{ token: string; d
   },
 ];
 
-interface MatchRecord {
-  index: number;
-  start: number;
-  end: number;
-  value: string;
-  groups: string[];
-  namedGroups: Record<string, string | undefined>;
-}
-
 interface RegexLabToolProps {
   initialPreset?: Record<string, unknown>;
   onExportStateChange?: (state: { subTab: string; data: Record<string, unknown> }) => void;
@@ -138,7 +65,7 @@ export function RegexLabTool({ initialPreset, onExportStateChange }: RegexLabToo
     typeof initialPreset?.pattern === 'string' ? initialPreset.pattern : REGEX_PRESETS[0].pattern
   );
   const [flags, setFlags] = useState<string>(
-    typeof initialPreset?.flags === 'string' ? initialPreset.flags : REGEX_PRESETS[0].flags
+    typeof initialPreset?.flags === 'string' ? normalizeFlags(initialPreset.flags) : REGEX_PRESETS[0].flags
   );
   const [testText, setTestText] = useState<string>(
     typeof initialPreset?.testText === 'string' ? initialPreset.testText : REGEX_PRESETS[0].sample
@@ -173,66 +100,18 @@ export function RegexLabTool({ initialPreset, onExportStateChange }: RegexLabToo
     setReplacement(preset.replacement);
   };
 
+  // ReDoS guard: a catastrophic pattern would freeze the tab, so risky shapes
+  // need an explicit opt-in before they run. The opt-in resets when the pattern changes.
+  const redosRisk = useMemo(() => detectReDoSRisk(pattern), [pattern]);
+  const [allowRiskyPattern, setAllowRiskyPattern] = useState<string | null>(null);
+  const riskBlocked = redosRisk.risky && allowRiskyPattern !== pattern;
+
   const evalResult = useMemo(() => {
-    if (!pattern) {
-      return {
-        error: null,
-        matches: [] as MatchRecord[],
-        replaced: testText,
-        truncated: false,
-      };
+    if (riskBlocked) {
+      return { error: null, matches: [], replaced: testText, truncated: false };
     }
-    try {
-      const rx = new RegExp(pattern, flags);
-      const matches: MatchRecord[] = [];
-      let truncated = false;
-      const MAX_MATCHES = 500;
-
-      if (flags.includes('g')) {
-        let m: RegExpExecArray | null;
-        while ((m = rx.exec(testText)) !== null) {
-          matches.push({
-            index: matches.length + 1,
-            start: m.index,
-            end: m.index + m[0].length,
-            value: m[0],
-            groups: m.slice(1).map((g) => (g === undefined ? '' : g)),
-            namedGroups: m.groups ? { ...m.groups } : {},
-          });
-          if (m[0].length === 0) {
-            rx.lastIndex++;
-          }
-          if (matches.length >= MAX_MATCHES) {
-            truncated = true;
-            break;
-          }
-        }
-      } else {
-        const m = rx.exec(testText);
-        if (m) {
-          matches.push({
-            index: 1,
-            start: m.index,
-            end: m.index + m[0].length,
-            value: m[0],
-            groups: m.slice(1).map((g) => (g === undefined ? '' : g)),
-            namedGroups: m.groups ? { ...m.groups } : {},
-          });
-        }
-      }
-
-      const replaceRx = new RegExp(pattern, flags);
-      const replaced = testText.replace(replaceRx, replacement);
-      return { error: null, matches, replaced, truncated };
-    } catch (err) {
-      return {
-        error: err instanceof Error ? err.message : 'Invalid regular expression.',
-        matches: [] as MatchRecord[],
-        replaced: testText,
-        truncated: false,
-      };
-    }
-  }, [pattern, flags, testText, replacement]);
+    return runRegex(pattern, flags, testText, replacement);
+  }, [pattern, flags, testText, replacement, riskBlocked]);
 
   // Build highlighted segments for real-time match preview
   const highlightedSegments = useMemo(() => {
@@ -342,7 +221,19 @@ export function RegexLabTool({ initialPreset, onExportStateChange }: RegexLabToo
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          {evalResult.error ? (
+          {riskBlocked ? (
+            <div className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{redosRisk.reason} Matching is paused to keep the tab responsive.</span>
+              <button
+                type="button"
+                onClick={() => setAllowRiskyPattern(pattern)}
+                className="px-2 py-1 rounded-md border border-amber-600/40 font-medium hover:bg-amber-50 dark:hover:bg-amber-950/40"
+              >
+                Run anyway
+              </button>
+            </div>
+          ) : evalResult.error ? (
             <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 font-mono">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{evalResult.error}</span>

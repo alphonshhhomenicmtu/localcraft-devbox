@@ -60,6 +60,9 @@ export function parseCsv(text: string): Record<string, unknown>[] {
       }
     }
   }
+  if (inQuotes) {
+    throw new Error('CSV has an unterminated quoted field (missing closing ").');
+  }
   row.push(field);
   if (row.some((cell) => cell.trim() !== '')) {
     rows.push(row);
@@ -152,6 +155,18 @@ export function serializeToCsv(data: unknown): string {
     ...flattened.map((row) => headers.map((h) => escapeCsvCell(row[h] ?? '')).join(',')),
   ];
   return lines.join('\n');
+}
+
+const DATA_FORMATS: readonly DataFormat[] = ['json', 'yaml', 'csv'];
+
+/** Coerces an untrusted value (e.g. from a share link) to a supported format. */
+export function toDataFormat(value: unknown, fallback: DataFormat = 'json'): DataFormat {
+  return DATA_FORMATS.includes(value as DataFormat) ? (value as DataFormat) : fallback;
+}
+
+/** Escapes characters that would break a Markdown table cell. */
+export function escapeMdCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
 export function detectFormat(input: string): DataFormat {

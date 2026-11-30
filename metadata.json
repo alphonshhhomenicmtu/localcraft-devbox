@@ -2,5 +2,5 @@
   "name": "LocalCraft DevBox",
   "description": "100% browser-local developer utility & pricing calculator suite: JSON/YAML/CSV formatter & schema diff, offline JWT & Base64 inspector, regex lab, Web Crypto hash & UUID generator, and net margin calculator.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

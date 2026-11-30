@@ -249,10 +249,10 @@ export function JwtBase64Tool({
     const next = !hexSpaced;
     setHexSpaced(next);
     try {
-      const bytes = utf8ToBytes(utf8Text);
-      setHexText(bytesToHex(bytes, next));
+      // Re-format from the current hex so binary (non-UTF-8) bytes survive the toggle.
+      setHexText(bytesToHex(hexToBytes(hexText), next));
     } catch {
-      // keep existing
+      // Hex field is mid-edit and invalid: leave it untouched.
     }
   };
 

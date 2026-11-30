@@ -148,7 +148,9 @@ export default function App() {
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        const idx = Number(e.key) - 1;
+        // e.key is a symbol on macOS (Option+1 -> '¡'), so read the physical key instead.
+        const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+        const idx = digit ? Number(digit) - 1 : -1;
         if (idx >= 0 && idx < TOOLS.length) {
           e.preventDefault();
           handleSelectTool(TOOLS[idx].id);

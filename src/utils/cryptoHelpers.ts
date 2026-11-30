@@ -145,6 +145,9 @@ export function decodeJwtLocal(token: string): DecodedJwt {
   } catch {
     throw new Error('Could not decode JWT Payload as valid UTF-8 JSON.');
   }
+  const isObject = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(header)) throw new Error('JWT Header must be a JSON object.');
+  if (!isObject(payload)) throw new Error('JWT Payload must be a JSON object (claims set).');
   return { headerRaw, payloadRaw, signatureRaw, header, payload };
 }
 
@@ -229,6 +232,7 @@ export const DICEWARE_WORDS: string[] = [
   'quiver', 'radar', 'radius', 'rapids', 'raven', 'redwood', 'reef', 'relay',
   'ridge', 'ripple', 'river', 'robin', 'rocket', 'rudder', 'sable', 'saffron',
   'sailor', 'salmon', 'sandal', 'sapphire', 'saturn', 'savanna', 'scarlet', 'sequoia',
+  'shale', 'sierra', 'signal', 'silver', 'slate', 'solstice', 'sonar', 'spruce',
 ];
 
 export interface PasswordOptions {
